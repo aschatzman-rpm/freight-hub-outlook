@@ -1,4 +1,5 @@
-/* Freight Hub for Outlook (v4.17) · the panel.
+/* Freight Hub for Outlook (v4.29) · the panel.
+   v4.29: Carrier wants this load, Check before sending (while you write), Timeline and Waiting on (with Nudge).
    v4.17: Send RC on the load card: a new message with Andrew's template and the rate con PDF attached (Mailbox 1.9). No pay in the text.
    v4.16.1: previews, 3 tries before an error, a light load index (card before the Hub answers), memory per thread,
    repeated images = signature, instant Today, and now → email when the driver changes.
@@ -362,7 +363,7 @@
   function checksHTML(list) { return `<ul class="checks">${list.map(c => `<li><span class="${c.ok ? 'pass' : 'fail'}">${c.ok ? 'PASS' : 'FAIL'}</span><span>${esc(c.t)}</span></li>`).join('')}</ul><button class="btn" type="button" id="copyck" style="margin-top:8px">Copy results</button>`; }
   async function runChecks() { const out = []; const add = (ok, t) => out.push({ ok: !!ok, t });
     const ver = ['1.14', '1.13', '1.12', '1.11', '1.10', '1.9', '1.8', '1.7', '1.6', '1.5', '1.4', '1.3', '1.2', '1.1'].find(sup) || 'none';
-    add(typeof Office !== 'undefined' && Office.context, 'Office.js loaded · Mailbox ' + ver + ' · panel 4.17');
+    add(typeof Office !== 'undefined' && Office.context, 'Office.js loaded · Mailbox ' + ver + ' · panel 4.29');
     add(true, canAttach() ? 'Send RC attaches the PDF (Mailbox 1.9)' : 'Send RC: this Outlook can\'t attach from the panel, so use the Hub\'s download');
     add(sup('1.5'), sup('1.5') ? 'Pinning supported' : 'Pinning needs Mailbox 1.5');
     try { const t0 = Date.now(); const r = await api('ping', {}, 20000); add(true, 'Hub reachable, key accepted (' + r.name + ', Hub ' + r.hub + ') · ' + (Date.now() - t0) + ' ms'); } catch (e) { add(false, 'Hub: ' + e.message); }
@@ -383,5 +384,79 @@
     try { Office.context.mailbox.addHandlerAsync(Office.EventType.OfficeThemeChanged, theme); } catch (e) { /* older Outlook */ }
     if (!P.url || !P.key) return setup(); $('#gear').hidden = false; P.view = 'main'; tabs(); onItem();
     idxLoad(); tabs(); setTimeout(idxRefresh, 1200); setInterval(() => { if (P.view === 'main') idxRefresh(); }, 120000); });   // v4.16.1: the load index + Today in one call, behind the first email; again every 2 min
-  window.__fh = { P, runChecks, render, memRead, thrRead, sigStore };   // for the tests
+
+  /* ---------- v4.29: Outlook round 3 ----------
+     Carrier wants this load (log Interested + "checking, back in 10"), Check before sending (while you write),
+     the load's Timeline and Waiting on (with Nudge). Nothing sends by itself: every reply opens as a draft. */
+  const R3 = { chk: null, sig: '', poll: 0, busy: false, tl: null, tlId: '', wait: null, waitAt: 0, wants: {} };
+  const ok3 = r => r && (r.status === 'succeeded' || (Office.AsyncResultStatus && r.status === Office.AsyncResultStatus.Succeeded));
+  const get3 = f => new Promise(z => { try { f(r => z(ok3(r) ? r.value : null)); } catch (e) { z(null); } });
+  const isCompose = () => { try { const it = Office.context.mailbox.item; return !!(it && it.to && typeof it.to.getAsync === 'function'); } catch (e) { return false; } };
+  async function r3Read() { const it = Office.context.mailbox.item; const addr = v => (v || []).map(x => String(x.emailAddress || '').toLowerCase()).filter(Boolean);
+    const [to, cc, subject, body, atts] = await Promise.all([get3(c => it.to.getAsync(c)), get3(c => it.cc.getAsync(c)), get3(c => it.subject.getAsync(c)), get3(c => it.body.getAsync('text', c)), it.getAttachmentsAsync ? get3(c => it.getAttachmentsAsync(c)) : Promise.resolve(it.attachments || [])]);
+    return { to: addr(to), cc: addr(cc), subject: String(subject || ''), body: String(body || '').slice(0, 20000), atts: (atts || []).filter(a => !a.isInline).map(a => a.name) }; }
+  const R3_ICON = { ok: '✓', wa: '!', no: '✕' };
+  function r3CheckHTML() { const c = R3.chk; if (!c) return '<div class="card muted"><span class="spin" aria-hidden="true"></span>Checking your email…</div>';
+    const bad = c.checks.filter(x => x.k !== 'ok').length;
+    return `<section class="card r3chk" aria-label="Check before sending"><div class="row"><b>${bad ? plural(bad, 'thing') + ' to look at' : 'Looks good to send'}</b><button class="btn" type="button" data-r3="recheck" style="margin-left:auto">Check again</button></div>
+      ${c.load ? `<div class="line muted">${esc(c.load.id)} · ${esc(c.load.lane)}${c.load.carrier ? ' · ' + esc(c.load.carrier) : ''}</div>` : ''}
+      <ul class="r3list">${c.checks.map((x, i) => `<li class="r3-${x.k}"><span class="r3i" aria-hidden="true">${R3_ICON[x.k]}</span><span class="sr">${x.k === 'ok' ? 'OK' : x.k === 'wa' ? 'Check' : 'Problem'}: </span><span class="t">${esc(x.t)}${x.fix ? `<br><button class="btn sm" type="button" data-r3fix="${i}">${esc(x.fix.label)}</button>` : ''}</span></li>`).join('')}</ul>
+      <div class="line muted">Checks again as you type. Nothing is sent or changed without a tap. Turn checks on or off in the Hub: More › Outlook › Round 3 settings.</div></section>`; }
+  function r3RenderCheck() { if (P.tab !== 'check' || P.view !== 'main') return; $('#app').innerHTML = r3CheckHTML(); }
+  async function r3Check(force) { if (!isCompose() || R3.busy) return; let m; try { m = await r3Read(); } catch (e) { return; } const sig = JSON.stringify(m); if (!force && sig === R3.sig) return; R3.sig = sig; R3.busy = true;
+    try { R3.chk = await api('compose', m, 20000); R3.mail = m; r3RenderCheck(); } catch (e) { if (P.tab === 'check') $('#app').innerHTML = `<div class="card"><div class="err">${esc(e.message)}</div><button class="btn" type="button" data-r3="recheck" style="margin-top:10px">Check again</button></div>`; } finally { R3.busy = false; } }
+  const set3 = (f) => new Promise((z, bad) => { try { f(r => ok3(r) ? z(r.value) : bad(new Error((r && r.error && r.error.message) || 'Outlook said no'))); } catch (e) { bad(e); } });
+  async function r3Fix(i, b) { const x = R3.chk && R3.chk.checks[i]; if (!x || !x.fix) return; const it = Office.context.mailbox.item; const f = x.fix; const m = R3.mail || {}; if (b) { b.disabled = true; b.textContent = 'Working…'; }
+    try { let undo3 = null;
+      if (f.kind === 'subject') { const prev = m.subject || ''; await set3(c => it.subject.setAsync(f.value, c)); undo3 = () => set3(c => it.subject.setAsync(prev, c)); }
+      else if (f.kind === 'to') { const prev = (m.to || []).slice(); await set3(c => it.to.setAsync([f.value], c)); undo3 = () => set3(c => it.to.setAsync(prev, c)); }
+      else if (f.kind === 'cc') { await set3(c => it.cc.addAsync([f.value], c)); undo3 = async () => { const now = await get3(c => it.cc.getAsync(c)); await set3(c => it.cc.setAsync((now || []).map(y => y.emailAddress).filter(a => String(a).toLowerCase() !== f.value), c)); }; }
+      else if (f.kind === 'rc') { if (!it.addFileAttachmentFromBase64Async) throw new Error('This Outlook can\'t attach a Hub file from the panel. In the Hub: load page › Send RC.'); const r = await api('rc', { loadId: f.value }, 30000); const id = await set3(c => it.addFileAttachmentFromBase64Async(r.file.base64, r.file.name, {}, c)); undo3 = () => set3(c => it.removeAttachmentAsync(id, c)); }
+      toast('Done: ' + f.label, undo3 ? () => { undo3().then(() => { toast('Undone'); r3Check(true); }).catch(e => toast(e.message)); } : null); await r3Check(true); }
+    catch (e) { toast(e.message); r3RenderCheck(); } }
+
+  /* Timeline: everything about the load, oldest first */
+  const R3_KIND = { hub: 'Hub', call: 'Check call', outlook: 'Outlook', telegram: 'Telegram' };
+  function r3LoadId() { if (isCompose()) return (R3.chk && R3.chk.load && R3.chk.load.id) || ''; return (P.res && P.res.loadId) || ''; }
+  async function r3Timeline() { const lid = r3LoadId(); if (!lid) { $('#app').innerHTML = `<div class="card muted">${isCompose() ? 'Put the Load ID in the subject to see its timeline.' : 'Open an email on a load to see its timeline.'}</div>`; return; }
+    if (R3.tlId !== lid || !R3.tl) $('#app').innerHTML = '<div class="card muted"><span class="spin" aria-hidden="true"></span>Getting the timeline for ' + esc(lid) + '…</div>';
+    try { const r = await api('timeline', { loadId: lid }, 20000); R3.tl = r; R3.tlId = lid; if (P.tab !== 'timeline') return;
+      $('#app').innerHTML = `<section class="card" aria-label="Timeline for ${esc(lid)}"><div class="row"><b>Timeline · ${esc(lid)}</b><span class="chip">${plural(r.events.length, 'event')}</span></div>
+        ${r.events.length ? `<ol class="r3tl">${r.events.map(e => `<li class="r3k-${esc(e.kind)}"><div class="w">${esc(e.at)} · <span class="chip">${esc(R3_KIND[e.kind] || e.kind)}</span></div><div class="t">${esc(e.t)}</div>${e.s ? `<div class="line muted">${esc(e.s)}</div>` : ''}</li>`).join('')}</ol>` : '<div class="line muted">Nothing on this load yet.</div>'}</section>`; }
+    catch (e) { $('#app').innerHTML = `<div class="card"><div class="err">${esc(e.message)}</div></div>`; } }
+
+  /* Waiting on: what carriers still owe */
+  const R3_WHAT = { rc: 'Signed RC', drv: 'Driver info', trk: 'Tracking link', pod: 'POD' };
+  async function r3Waiting(fresh) { if (!R3.wait) $('#app').innerHTML = '<div class="card muted"><span class="spin" aria-hidden="true"></span>Checking what\'s owed…</div>'; else r3WaitHTML();
+    if (!fresh && R3.wait && Date.now() - R3.waitAt < 60000) return; try { R3.wait = await api('waiting', {}, 20000); R3.waitAt = Date.now(); tabs(); r3WaitHTML(); } catch (e) { if (P.tab === 'waiting') $('#app').innerHTML = `<div class="card"><div class="err">${esc(e.message)}</div></div>`; } }
+  function r3WaitHTML() { if (P.tab !== 'waiting' || !R3.wait) return; const w = R3.wait; const age = h => h >= 48 ? Math.round(h / 24) + ' days' : h >= 1 ? Math.round(h) + ' h' : Math.round(h * 60) + ' min';
+    $('#app').innerHTML = `<section class="card" aria-label="Waiting on"><div class="row"><b>Waiting on</b><span class="chip ${w.total ? 'warn' : 'ok'}">${w.total}</span><button class="btn" type="button" data-r3="wfresh" style="margin-left:auto">Refresh</button></div>
+      ${w.items.length ? `<ul class="r3wait">${w.items.map((x, i) => `<li><div class="t"><b>${esc(x.id)}</b> · ${esc(x.what)}</div><div class="line muted">${esc(x.who)} · ${x.kind === 'drv' ? 'pickup soon' : esc(age(x.ageH)) + ' over'}</div><div class="row"><button class="btn sm" type="button" data-r3nudge="${i}">Nudge</button>${isCompose() ? '' : `<button class="lk" type="button" data-pick="${esc(x.id)}">Open the load</button>`}</div></li>`).join('')}</ul>` : '<div class="line muted">Nothing owed right now.</div>'}
+      <div class="line muted">Nudge opens a draft from Email Templates (Outlook group). Rules and hours: Hub › More › Outlook › Round 3 settings.</div></section>`; }
+
+  /* Carrier wants this load (an email from a carrier about an uncovered load) */
+  function r3WantsHTML(r) { const w = r.wants; const st = R3.wants[r.loadId] || {}; const logged = st.text || w.logged;
+    return `<section class="card hi r3wants" aria-label="Carrier wants this load"><span class="lab">Carrier wants this load?</span><div class="t"><b>${esc(w.carrier)}</b> wrote about ${esc(r.loadId)}${w.ran ? ' · ran this lane ' + plural(w.ran, 'time') : ''}.</div>
+      ${logged ? `<div class="saved" role="status"><span aria-hidden="true">✓</span><span>${esc(logged)}</span></div>` : `<button class="btn pri big" type="button" data-r3="wants">Log "Interested" in the Outreach Log</button>`}
+      <button class="btn big sec" type="button" data-r3="wreply">Reply: checking, back in 10</button></section>`; }
+  async function r3Wants(b) { const r = P.res, m = P.mail; if (!r || !r.wants) return; if (b) { b.disabled = true; b.textContent = 'Logging…'; }
+    try { const x = await api('wants', { loadId: r.loadId, carrier: r.wants.carrier, from: m.from, subject: m.subject, internetMessageId: m.internetMessageId }, 30000); R3.wants[r.loadId] = { text: x.text }; render();
+      toast(x.text, () => api('wantsUndo', { undoToken: x.undoToken }, 30000).then(() => { delete R3.wants[r.loadId]; r.wants.logged = ''; toast('Undone'); render(); }).catch(e => toast(e.message))); }
+    catch (e) { toast(e.message); render(); } }
+
+  /* the new tabs */
+  { const tabs0 = tabs; tabs = function () { if (!isCompose()) { tabs0(); const t = $('#tabs'); if (!t || t.hidden) return; const n = R3.wait ? R3.wait.total : 0; t.insertAdjacentHTML('beforeend', [['timeline', 'Timeline', ''], ['waiting', 'Waiting', n ? `<span class="badge">${n}</span>` : '']].map(x => `<button class="tab" role="tab" type="button" data-tab="${x[0]}" aria-selected="${P.tab === x[0]}">${x[1]}${x[2]}</button>`).join('')); return; }
+    const t = $('#tabs'); if (!t) return; t.hidden = P.view !== 'main'; const n = R3.wait ? R3.wait.total : 0;
+    t.innerHTML = [['check', 'Check', ''], ['timeline', 'Timeline', ''], ['waiting', 'Waiting', n ? `<span class="badge">${n}</span>` : '']].map(x => `<button class="tab" role="tab" type="button" data-tab="${x[0]}" aria-selected="${P.tab === x[0]}">${x[1]}${x[2]}</button>`).join(''); }; }
+  { const show0 = showTab; showTab = async function (k) { if (k === 'check') { P.tab = k; tabs(); r3RenderCheck(); return r3Check(true); } if (k === 'timeline') { P.tab = k; tabs(); return r3Timeline(); } if (k === 'waiting') { P.tab = k; tabs(); return r3Waiting(false); }
+    if (isCompose() && k === 'email') return showTab('check'); return show0(k); }; }
+  { const item0 = onItem; onItem = async function () { if (isCompose()) { clearInterval(R3.poll); if (P.view !== 'main') return; if (['check', 'timeline', 'waiting'].indexOf(P.tab) < 0) P.tab = 'check'; tabs(); r3RenderCheck(); await r3Check(true); R3.poll = setInterval(() => { if (P.view === 'main' && P.tab === 'check' && document.visibilityState !== 'hidden') r3Check(false); }, 3000); return; }
+    R3.tl = null; if (P.tab === 'timeline' || P.tab === 'waiting') P.tab = 'email'; return item0.apply(this, arguments); }; }
+  { const render0 = render; render = function () { render0.apply(this, arguments); try { const r = P.res; if (P.tab !== 'email' || P.view !== 'main' || !r || !r.wants) return; const first = $('#app > section.load') || $('#app > *'); if (first) first.insertAdjacentHTML('afterend', r3WantsHTML(r)); } catch (e) { /* the card still shows */ } }; }
+  document.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
+    if (d.r3 === 'recheck') return r3Check(true); if (d.r3 === 'wfresh') return r3Waiting(true); if (d.r3fix != null) return r3Fix(+d.r3fix, b);
+    if (d.r3nudge != null) { const x = R3.wait && R3.wait.items[+d.r3nudge]; if (!x) return; if (!x.nudge.to.length) { copy(x.nudge.subject + '\n\n' + x.nudge.body); return toast('No carrier email on ' + x.id + '. The text is copied.'); } draft(x.nudge, false); return toast('Draft open for ' + x.id + '. Check it and press Send.'); }
+    if (d.r3 === 'wants') return r3Wants(b);
+    if (d.r3 === 'wreply') { const r = P.res; if (r && r.wants) draft(r.wants.reply, true); return; } });
+  window.__fh = { P, R3, runChecks, render, memRead, thrRead, sigStore, isCompose, r3Check };   // for the tests
 })();
