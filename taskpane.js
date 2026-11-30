@@ -1,4 +1,5 @@
-/* Freight Hub for Outlook (v4.29) · the panel.
+/* Freight Hub for Outlook (v4.33) · the panel.
+   v4.33: Claude card (Draft a reply, Summarize, Translate) and Translate while writing. Andrew's key only.
    v4.29: Carrier wants this load, Check before sending (while you write), Timeline and Waiting on (with Nudge).
    v4.17: Send RC on the load card: a new message with Andrew's template and the rate con PDF attached (Mailbox 1.9). No pay in the text.
    v4.16.1: previews, 3 tries before an error, a light load index (card before the Hub answers), memory per thread,
@@ -363,7 +364,7 @@
   function checksHTML(list) { return `<ul class="checks">${list.map(c => `<li><span class="${c.ok ? 'pass' : 'fail'}">${c.ok ? 'PASS' : 'FAIL'}</span><span>${esc(c.t)}</span></li>`).join('')}</ul><button class="btn" type="button" id="copyck" style="margin-top:8px">Copy results</button>`; }
   async function runChecks() { const out = []; const add = (ok, t) => out.push({ ok: !!ok, t });
     const ver = ['1.14', '1.13', '1.12', '1.11', '1.10', '1.9', '1.8', '1.7', '1.6', '1.5', '1.4', '1.3', '1.2', '1.1'].find(sup) || 'none';
-    add(typeof Office !== 'undefined' && Office.context, 'Office.js loaded · Mailbox ' + ver + ' · panel 4.29');
+    add(typeof Office !== 'undefined' && Office.context, 'Office.js loaded · Mailbox ' + ver + ' · panel 4.33');
     add(true, canAttach() ? 'Send RC attaches the PDF (Mailbox 1.9)' : 'Send RC: this Outlook can\'t attach from the panel, so use the Hub\'s download');
     add(sup('1.5'), sup('1.5') ? 'Pinning supported' : 'Pinning needs Mailbox 1.5');
     try { const t0 = Date.now(); const r = await api('ping', {}, 20000); add(true, 'Hub reachable, key accepted (' + r.name + ', Hub ' + r.hub + ') · ' + (Date.now() - t0) + ' ms'); } catch (e) { add(false, 'Hub: ' + e.message); }
@@ -458,5 +459,44 @@
     if (d.r3nudge != null) { const x = R3.wait && R3.wait.items[+d.r3nudge]; if (!x) return; if (!x.nudge.to.length) { copy(x.nudge.subject + '\n\n' + x.nudge.body); return toast('No carrier email on ' + x.id + '. The text is copied.'); } draft(x.nudge, false); return toast('Draft open for ' + x.id + '. Check it and press Send.'); }
     if (d.r3 === 'wants') return r3Wants(b);
     if (d.r3 === 'wreply') { const r = P.res; if (r && r.wants) draft(r.wants.reply, true); return; } });
-  window.__fh = { P, R3, runChecks, render, memRead, thrRead, sigStore, isCompose, r3Check };   // for the tests
+
+  /* ---------- v4.33: Claude in the panel (Andrew's key only; the Hub checks). Drafts open for you; nothing sends. ---------- */
+  const R4 = { on: null, jobs: {}, out: {}, busy: '' };
+  async function r4Stat() { if (R4.on !== null) return R4.on; try { const r = await api('clstat', {}, 15000); R4.on = !!(r && r.on); R4.jobs = (r && r.jobs) || {}; } catch (e) { R4.on = false; } return R4.on; }
+  const r4Key = () => { const m = P.mail; return m ? (m.internetMessageId || m.itemId || m.subject || '') : ''; };
+  const r4Ask = () => { const m = P.mail || {}; const r = P.res || {}; return { loadId: r.loadId || (r.load && r.load.id) || '', subject: m.subject || '', from: m.from || '', body: m.body || '' }; };
+  const r4Money = n => '$' + (+n || 0).toFixed((+n || 0) < 1 ? 4 : 2);
+  function r4HTML() { const o = R4.out[r4Key()] || {}; const J = R4.jobs; const busy = k => R4.busy === k ? ' disabled' : '';
+    return `<section class="card r4" aria-label="Claude"><span class="lab">Claude</span>
+      <div class="chips">${J.draft ? `<button class="pill" type="button" data-r4="draft"${busy('draft')}>${R4.busy === 'draft' ? 'Writing…' : 'Draft a reply'}</button>` : ''}${J.summary ? `<button class="pill" type="button" data-r4="sum"${busy('sum')}>${R4.busy === 'sum' ? 'Reading…' : 'Summarize'}</button>` : ''}${J.translate ? `<button class="pill" type="button" data-r4="tr"${busy('tr')}>${R4.busy === 'tr' ? 'Translating…' : 'Translate'}</button>` : ''}</div>
+      ${J.draft ? `<label class="r4go"><span class="muted">Can go to $ (optional)</span><input class="inp" id="r4go" type="number" min="0" step="25" inputmode="numeric" value="${esc(o.go || '')}"></label>` : ''}
+      ${o.sum ? `<div class="r4out">${o.sum.lines.map(l => `<div>${esc(l)}</div>`).join('')}${o.sum.waitingOn ? `<div class="muted"><b>Waiting on:</b> ${esc(o.sum.waitingOn)}</div>` : ''}${o.sum.next ? `<div class="muted"><b>Next:</b> ${esc(o.sum.next)}</div>` : ''}</div>` : ''}
+      ${o.tr ? `<div class="r4out"><div class="muted">${esc(o.tr.from || '')} → ${esc(o.tr.to)}</div><div>${esc(o.tr.text).replace(/\n/g, '<br>')}</div></div>` : ''}
+      ${o.draft ? `<div class="r4out"><div class="muted">Draft · ${esc(o.draft.subject)}</div><div>${esc(o.draft.body).replace(/\n/g, '<br>')}</div><div class="chips" style="margin-top:8px"><button class="btn pri" type="button" data-r4="open">Open as a reply</button><button class="pill" type="button" data-r4="shorter"${busy('draft')}>Shorter</button><button class="pill" type="button" data-r4="formal"${busy('draft')}>More formal</button></div></div>` : ''}
+      ${o.err ? `<div class="err">${esc(o.err)}</div>` : ''}<div class="muted r4fine">Claude sees this email and the load (lane, dates, carrier), never pay or margin.${o.cost ? ' Last: ' + r4Money(o.cost) : ''}</div></section>`; }
+  async function r4Run(k) { const key = r4Key(); const o = R4.out[key] || (R4.out[key] = {}); const goEl = document.getElementById('r4go'); if (goEl) o.go = goEl.value; o.err = '';
+    const job = k === 'sum' ? 'sum' : k === 'tr' ? 'tr' : 'draft'; R4.busy = job; render();
+    try { if (job === 'draft') { const r = await api('cldraft', Object.assign(r4Ask(), { canGo: +o.go || 0, style: k === 'shorter' || k === 'formal' ? k : '' }), 60000); if (!r.ok) throw new Error(r.message); o.draft = r; o.cost = r.cost; }
+      else if (job === 'sum') { const r = await api('clsum', r4Ask(), 60000); if (!r.ok) throw new Error(r.message); o.sum = r; o.cost = r.cost; }
+      else { const r = await api('cltr', { text: (P.mail || {}).body || '', to: 'English', loadId: r4Ask().loadId }, 60000); if (!r.ok) throw new Error(r.message); o.tr = r; o.cost = r.cost; } }
+    catch (e) { o.err = e.message || String(e); } finally { R4.busy = ''; if (r4Key() === key) render(); } }
+  { const render1 = render; render = function () { render1.apply(this, arguments); try { if (P.tab !== 'email' || P.view !== 'main' || !P.res || !P.mail || isCompose()) return;
+      if (R4.on === null) { r4Stat().then(on => { if (on) render(); }); return; } if (!R4.on || !(R4.jobs.draft || R4.jobs.summary || R4.jobs.translate)) return;
+      const after = $('#app > section.r3wants') || $('#app > section.load') || $('#app > *'); if (after) after.insertAdjacentHTML('afterend', r4HTML()); } catch (e) { /* the card is extra */ } }; }
+  /* writing an email: translate it to Spanish (or back), with Undo */
+  const r4Box = h => { R4.compHTML = h; const box = document.getElementById('r4c'); if (box) box.innerHTML = h; };
+  async function r4Compose(to) { const it = Office.context.mailbox.item; if (!it) return; r4Box('<span class="spin" aria-hidden="true"></span> Translating…');
+    try { const text = await cb(it.body.getAsync.bind(it.body), Office.CoercionType.Text); if (!String(text || '').trim()) { r4Box('<span class="muted">Write the email first.</span>'); return; }
+      const r = await api('cltr', { text, to }, 60000); if (!r.ok) throw new Error(r.message); R4.comp = { orig: text, text: r.text };
+      r4Box(`<div class="r4out"><div class="muted">${esc(r.from || '')} → ${esc(r.to)} · ${r4Money(r.cost)}</div><div>${esc(r.text).replace(/\n/g, '<br>')}</div><div class="chips" style="margin-top:8px"><button class="btn pri" type="button" data-r4="replace">Replace my email with this</button><button class="pill" type="button" data-r4="copytr">Copy</button></div></div>`); }
+    catch (e) { r4Box(`<div class="err">${esc(e.message || e)}</div>`); } }
+  { const rc0 = r3RenderCheck; r3RenderCheck = function () { rc0.apply(this, arguments); try { if (!R4.on || !R4.jobs.translate) { if (R4.on === null) r4Stat().then(on => { if (on && P.tab === 'check') r3RenderCheck(); }); return; } const app = $('#app'); if (!app || document.getElementById('r4c')) return;
+      app.insertAdjacentHTML('beforeend', `<section class="card r4" aria-label="Translate this email"><span class="lab">Claude · translate this email</span><div class="chips"><button class="pill" type="button" data-r4="toES">To Spanish</button><button class="pill" type="button" data-r4="toEN">To English</button></div><div id="r4c">${R4.compHTML || ''}</div></section>`); } catch (e) { /* extra */ } }; }
+  document.addEventListener('click', async e => { const b = e.target.closest('button[data-r4]'); if (!b || b.disabled) return; const k = b.dataset.r4; const o = R4.out[r4Key()] || {};
+    if (k === 'draft' || k === 'sum' || k === 'tr' || k === 'shorter' || k === 'formal') return r4Run(k);
+    if (k === 'open' && o.draft) { draft({ to: [(P.mail || {}).from].filter(Boolean), subject: o.draft.subject, body: o.draft.body }, true); return toast('Reply open. Check it and press Send.'); }
+    if (k === 'toES' || k === 'toEN') return r4Compose(k === 'toES' ? 'Spanish' : 'English');
+    if (k === 'copytr' && R4.comp) { copy(R4.comp.text); return toast('Copied'); }
+    if (k === 'replace' && R4.comp) { const it = Office.context.mailbox.item; const orig = R4.comp.orig; try { await cb(it.body.setAsync.bind(it.body), R4.comp.text, { coercionType: Office.CoercionType.Text }); toast('Replaced', () => cb(it.body.setAsync.bind(it.body), orig, { coercionType: Office.CoercionType.Text }).then(() => toast('Undone')).catch(er => toast(er.message))); } catch (er) { copy(R4.comp.text); toast('Outlook didn\'t let the panel change the email. The translation is copied: paste it in.'); } } });
+  window.__fh = { P, R3, R4, runChecks, render, memRead, thrRead, sigStore, isCompose, r3Check, r4Run };   // for the tests
 })();

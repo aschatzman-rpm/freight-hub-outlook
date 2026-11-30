@@ -1,4 +1,4 @@
-/* Freight Hub for Outlook (v4.29). 300–450 px wide; every control is at least 44 px tall. */
+/* Freight Hub for Outlook (v4.33). 300–450 px wide; every control is at least 44 px tall. */
 :root{--bg:#fcfcfd;--card:#ffffff;--line:#e4e7ec;--line2:#f2f4f7;--text:#101828;--sub:#344054;--muted:#475467;--brand:#24467a;--brand-ink:#ffffff;--link:#175cd3;--red:#b42318;
   --ok:#067647;--ok-bg:#ecfdf3;--ok-line:#abefc6;--warn:#93370d;--warn-ink:#b54708;--warn-bg:#fffaeb;--warn-line:#fedf89;--info:#1849a9;--info-bg:#eff8ff;--chip:#f2f4f7}
 body.dark{--bg:#1b1d22;--card:#24272e;--line:#3a3f4a;--line2:#2e323a;--text:#f2f4f7;--sub:#d0d5dd;--muted:#a3abb8;--brand:#5b8def;--brand-ink:#0f1115;--link:#84adff;--red:#f97066;
@@ -134,3 +134,7 @@ details.card>summary{color:var(--sub);font-weight:600;font-size:13px}
 .r3k-outlook{border-left-color:var(--link)!important}.r3k-call{border-left-color:var(--ok)!important}.r3k-telegram{border-left-color:var(--warn-ink)!important}
 .r3wait li{border:1px solid var(--line2);border-radius:6px;padding:8px}.r3wait .row{margin-top:6px}
 .r3wants .t{margin:6px 0 10px}.r3wants .btn{margin-top:8px}
+/* v4.33: the Claude card */
+.r4 .chips{margin:6px 0}.r4go{display:flex;flex-direction:column;gap:2px;margin:6px 0}.r4go .inp{max-width:160px}
+.r4out{margin-top:8px;padding:8px 10px;border-left:3px solid currentColor;border-radius:0 6px 6px 0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.r4fine{margin-top:6px;font-size:12px}
