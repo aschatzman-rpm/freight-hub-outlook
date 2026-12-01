@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#171b23">
+<title>Hub Panel</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="../icon-192.png">
+<link rel="stylesheet" href="panel.css?v=4.37">
+</head>
+<body>
+<div id="app"><div class="pair"><h1>Hub Panel</h1><p>Starting…</p></div></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script>
+/* The Hub's address comes from the phone app's config.js, one folder up. A copy beside this page is used if that one is missing. */
+(function () { function start() { var s = document.createElement('script'); s.src = 'panel.js?v=4.37'; document.body.appendChild(s); }
+  function load(src, next) { var s = document.createElement('script'); s.src = src; s.onload = next; s.onerror = next; document.head.appendChild(s); }
+  load('../config.js', function () { if (window.FH_CONFIG && window.FH_CONFIG.api) start(); else load('config.js', start); }); })();
+</script>
+</body>
+</html>
